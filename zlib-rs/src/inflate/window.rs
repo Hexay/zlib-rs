@@ -17,6 +17,10 @@ pub struct Window<'a> {
     have: usize, // number of bytes logically written to the window. this can be higher than
     // size if we run out of space in the window
     next: usize, // write head
+
+    // number of initialized bytes at the start of `buf`. Always at least `have + padding`, unless
+    // the window is empty or used by `inflateBack`, which has no padding.
+    init: usize,
 }
 
 impl<'a> Window<'a> {
@@ -30,10 +34,18 @@ impl<'a> Window<'a> {
             size: len,
             have: 0,
             next: 0,
+            init: len,
         }
     }
 
-    pub(crate) unsafe fn from_padded_raw_parts(ptr: *mut u8, len: usize, size: usize) -> Self {
+    /// # Safety
+    ///
+    /// `ptr` must be valid for reads and writes of `len` bytes. The bytes may be uninitialized.
+    pub(crate) unsafe fn from_uninit_padded_raw_parts(
+        ptr: *mut u8,
+        len: usize,
+        size: usize,
+    ) -> Self {
         debug_assert!(size + Self::padding() <= len);
 
         Self {
@@ -41,7 +53,41 @@ impl<'a> Window<'a> {
             size,
             have: 0,
             next: 0,
+            init: 0,
         }
+    }
+
+    /// Make sure that the first `len` bytes and the padding after them are initialized.
+    #[inline(always)]
+    fn initialize(&mut self, len: usize) {
+        if len + Self::padding() > self.init {
+            self.initialize_cold(len);
+        }
+    }
+
+    #[cold]
+    fn initialize_cold(&mut self, len: usize) {
+        let end = len + Self::padding();
+        assert!(end <= self.buf.len());
+
+        // Grow exponentially, so that many small writes don't each end up here.
+        let end = Ord::clamp(2 * self.init, end, self.buf.len());
+
+        if end > self.init {
+            // SAFETY: the range is in bounds of the buffer.
+            unsafe {
+                self.buf
+                    .as_mut_ptr()
+                    .add(self.init)
+                    .write_bytes(0, end - self.init)
+            };
+            self.init = end;
+        }
+    }
+
+    fn initialized_mut(&mut self) -> &mut [u8] {
+        // SAFETY: the first `init` bytes are in bounds and initialized.
+        unsafe { core::slice::from_raw_parts_mut(self.buf.as_mut_ptr(), self.init) }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -84,6 +130,7 @@ impl<'a> Window<'a> {
             size: 0,
             have: 0,
             next: 0,
+            init: 0,
         }
     }
 
@@ -93,7 +140,9 @@ impl<'a> Window<'a> {
     }
 
     pub fn as_slice(&self) -> &[u8] {
-        &self.buf.as_slice()[..self.have]
+        assert!(self.have <= self.init);
+        // SAFETY: the first `init` bytes are in bounds and initialized.
+        unsafe { core::slice::from_raw_parts(self.buf.as_ptr(), self.have) }
     }
 
     pub fn as_ptr(&self) -> *const u8 {
@@ -120,6 +169,8 @@ impl<'a> Window<'a> {
         let len = slice.len();
         let wsize = self.size();
 
+        self.initialize(Ord::min(self.next + len, wsize));
+
         if len >= wsize {
             // We have to split the checksum over non-copied and copied bytes
             let pos = len.saturating_sub(self.size());
@@ -128,13 +179,13 @@ impl<'a> Window<'a> {
             if update_checksum {
                 if flags != 0 {
                     crc_fold.fold(non_window_slice, 0);
-                    crc_fold.fold_copy(&mut self.buf.as_mut_slice()[..wsize], window_slice);
+                    crc_fold.fold_copy(&mut self.initialized_mut()[..wsize], window_slice);
                 } else {
                     *checksum = adler32(*checksum, non_window_slice);
-                    *checksum = adler32_fold_copy(*checksum, self.buf.as_mut_slice(), window_slice);
+                    *checksum = adler32_fold_copy(*checksum, self.initialized_mut(), window_slice);
                 }
             } else {
-                self.buf.as_mut_slice()[..wsize].copy_from_slice(window_slice);
+                self.initialized_mut()[..wsize].copy_from_slice(window_slice);
             }
 
             self.next = 0;
@@ -147,18 +198,20 @@ impl<'a> Window<'a> {
             let (end_part, start_part) = slice.split_at(dist);
 
             if update_checksum {
-                let dst = &mut self.buf.as_mut_slice()[self.next..][..end_part.len()];
+                let next = self.next;
+                let dst = &mut self.initialized_mut()[next..][..end_part.len()];
                 if flags != 0 {
                     crc_fold.fold_copy(dst, end_part);
                 } else {
                     *checksum = adler32_fold_copy(*checksum, dst, end_part);
                 }
             } else {
-                self.buf.as_mut_slice()[self.next..][..end_part.len()].copy_from_slice(end_part);
+                let next = self.next;
+                self.initialized_mut()[next..][..end_part.len()].copy_from_slice(end_part);
             }
 
             if !start_part.is_empty() {
-                let dst = &mut self.buf.as_mut_slice()[..start_part.len()];
+                let dst = &mut self.initialized_mut()[..start_part.len()];
 
                 if update_checksum {
                     if flags != 0 {
@@ -194,19 +247,21 @@ impl<'a> Window<'a> {
             size: 1 << window_bits,
             have: 0,
             next: 0,
+            init: len,
         })
     }
 
     pub unsafe fn clone_to(&self, ptr: *mut u8, len: usize) -> Self {
         debug_assert_eq!(self.buf.len(), len);
 
-        unsafe { core::ptr::copy_nonoverlapping(self.buf.as_ptr(), ptr, len) };
+        unsafe { core::ptr::copy_nonoverlapping(self.buf.as_ptr(), ptr, self.init) };
 
         Self {
             buf: unsafe { WeakSliceMut::from_raw_parts_mut(ptr, len) },
             size: self.size,
             have: self.have,
             next: self.next,
+            init: self.init,
         }
     }
 

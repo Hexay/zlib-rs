@@ -2400,11 +2400,11 @@ pub fn init(stream: &mut z_stream, config: InflateConfig) -> ReturnCode {
 
     let window_allocation = unsafe { buf.add(allocs.window_pos) };
     let window_len = (1 << MAX_WBITS) + 64;
-    // Window accessors borrow the full backing buffer, including unused history and padding.
-    unsafe { window_allocation.write_bytes(0, window_len) };
-    let window =
-        unsafe { Window::from_padded_raw_parts(window_allocation, window_len, 1 << MAX_WBITS) };
-    state.window = window;
+    // The window is initialized when it is first used: clearing all of it here is slow when only a
+    // few bytes are decompressed.
+    state.window = unsafe {
+        Window::from_uninit_padded_raw_parts(window_allocation, window_len, 1 << MAX_WBITS)
+    };
 
     let state_allocation = unsafe { buf.add(allocs.state_pos).cast::<State>() };
     unsafe { state_allocation.write(state) };
