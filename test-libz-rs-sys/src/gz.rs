@@ -188,6 +188,33 @@ fn gz_error_access() {
     assert_eq!(unsafe { gzclose(handle) }, Z_OK);
 }
 
+// Other systems may refuse to create a file with this name.
+#[cfg(target_os = "linux")]
+#[test]
+fn gz_error_with_non_utf8_path() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let temp_dir = tempfile::TempDir::new_in(temp_base()).unwrap();
+    let path = temp_dir
+        .path()
+        .join(std::ffi::OsStr::from_bytes(b"caf\xe9.gz"));
+    let truncated_gzip = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 3, 0x4b];
+    std::fs::write(&path, truncated_gzip).unwrap();
+
+    let cpath = CString::new(path.as_os_str().as_bytes()).unwrap();
+    let file = unsafe { gzopen(cpath.as_ptr(), CString::new("r").unwrap().as_ptr()) };
+    assert!(!file.is_null());
+    let mut buf = [0u8; 16];
+    assert_eq!(unsafe { gzread(file, buf.as_mut_ptr().cast(), 16) }, 0);
+
+    let mut err = Z_OK;
+    let msg = unsafe { CStr::from_ptr(gzerror(file, &mut err)) };
+    assert_eq!(err, Z_BUF_ERROR);
+    let expected = [cpath.as_bytes(), b": unexpected end of file"].concat();
+    assert_eq!(msg.to_bytes(), expected);
+    assert_eq!(unsafe { gzclose(file) }, Z_BUF_ERROR);
+}
+
 #[test]
 fn gz_direct_write() {
     // Create a temporary directory that will be automatically removed when

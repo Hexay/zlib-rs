@@ -495,15 +495,14 @@ unsafe fn gz_error(state: &mut GzState, err_msg: Option<(c_int, &str)>) {
 
             // Format the error string to include the file path.
             // Safety: `gzopen` and `gzdopen` ensure that `state.path` is a non-null C string
-            let sep = ": ";
+            let sep = b": ".as_slice();
+            let msg = msg.as_bytes();
             let buf = &mut [0u8; 27];
             state.msg = match state.source {
                 Source::Path(path) => unsafe {
-                    gz_strcat(&[CStr::from_ptr(path).to_str().unwrap(), sep, msg])
+                    gz_strcat(&[CStr::from_ptr(path).to_bytes(), sep, msg])
                 },
-                Source::Fd(fd) => unsafe {
-                    gz_strcat(&[fd_path(buf, fd).to_str().unwrap(), sep, msg])
-                },
+                Source::Fd(fd) => unsafe { gz_strcat(&[fd_path(buf, fd).to_bytes(), sep, msg]) },
             };
 
             if state.msg.is_null() {
@@ -2844,7 +2843,7 @@ unsafe fn gz_strdup(src: *const c_char) -> *mut c_char {
 // # Safety
 //
 // * The return value, if non-null, must be freed using `ALLOCATOR`.
-unsafe fn gz_strcat(strings: &[&str]) -> *mut c_char {
+unsafe fn gz_strcat(strings: &[&[u8]]) -> *mut c_char {
     let mut len = 1; // 1 for null terminator
     for src in strings {
         len += src.len();
@@ -2988,7 +2987,7 @@ mod tests {
         assert_eq!(unsafe { libc::strlen(dup) }, 0);
         unsafe { ALLOCATOR.deallocate(dup, libc::strlen(dup) + 1) };
 
-        let src = ["example"];
+        let src = [b"example".as_slice()];
         let dup = unsafe { gz_strcat(&src) };
         assert!(!dup.is_null());
         assert_eq!(
@@ -2997,7 +2996,7 @@ mod tests {
         );
         unsafe { ALLOCATOR.deallocate(dup, libc::strlen(dup) + 1) };
 
-        let src = ["hello", "", ",", "world"];
+        let src = [b"hello".as_slice(), b"", b",", b"world"];
         let dup = unsafe { gz_strcat(&src) };
         assert!(!dup.is_null());
         assert_eq!(
