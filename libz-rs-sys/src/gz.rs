@@ -1498,8 +1498,14 @@ unsafe fn gz_decomp(state: &mut GzState) -> Result<(), ()> {
                 return Err(());
             }
             Z_DATA_ERROR => {
-                // FIXME gz_error(state, Z_DATA_ERROR, strm->msg == NULL ? "compressed data error" : strm->msg);
-                unsafe { gz_error(state, Some((Z_DATA_ERROR, "compressed data error"))) };
+                let msg = match state.stream.msg {
+                    msg if msg.is_null() => "compressed data error",
+                    // Safety: `inflate` sets `msg` to null or to a static C string.
+                    msg => unsafe { CStr::from_ptr(msg) }
+                        .to_str()
+                        .unwrap_or("compressed data error"),
+                };
+                unsafe { gz_error(state, Some((Z_DATA_ERROR, msg))) };
                 return Err(());
             }
             Z_STREAM_END => {

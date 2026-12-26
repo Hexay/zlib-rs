@@ -189,6 +189,26 @@ fn gz_error_access() {
 }
 
 #[test]
+fn gz_error_gives_the_reason_for_a_data_error() {
+    let temp_dir = tempfile::TempDir::new_in(temp_base()).unwrap();
+    let path = path(temp_dir.path(), "invalid.gz");
+    let invalid_block_type = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 3, 0x07];
+    std::fs::write(&path, invalid_block_type).unwrap();
+
+    let cpath = CString::new(path.as_str()).unwrap();
+    let file = unsafe { gzopen(cpath.as_ptr(), CString::new("r").unwrap().as_ptr()) };
+    assert!(!file.is_null());
+    let mut buf = [0u8; 16];
+    assert_eq!(unsafe { gzread(file, buf.as_mut_ptr().cast(), 16) }, -1);
+
+    let mut err = Z_OK;
+    let msg = unsafe { CStr::from_ptr(gzerror(file, &mut err)) };
+    assert_eq!(err, Z_DATA_ERROR);
+    assert_eq!(msg.to_str().unwrap(), format!("{path}: invalid block type"));
+    assert_eq!(unsafe { gzclose(file) }, Z_OK);
+}
+
+#[test]
 fn gz_direct_write() {
     // Create a temporary directory that will be automatically removed when
     // temp_dir goes out of scope.
