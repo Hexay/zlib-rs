@@ -122,9 +122,11 @@ impl<'a> DeflateStream<'a> {
     }
 
     pub fn pending(&self) -> (usize, u8) {
+        // The bit buffer can hold whole bytes that are not in the pending buffer yet.
+        let bits = self.state.bit_writer.bits_valid;
         (
-            self.state.bit_writer.pending.pending,
-            self.state.bit_writer.bits_valid,
+            self.state.bit_writer.pending.pending + usize::from(bits / 8),
+            bits % 8,
         )
     }
 

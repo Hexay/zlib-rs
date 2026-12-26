@@ -3608,3 +3608,32 @@ mod stable_api {
             .unwrap();
     }
 }
+
+#[test]
+fn deflate_pending_reports_whole_bytes() {
+    use libz_rs_sys::*;
+
+    let input = include_bytes!("test-data/compression-corpus/The fastest WASM zlib.md.gzip-0.gz");
+    let mut output = [0u8; 1 << 15];
+
+    for len in 1..1000 {
+        let mut strm = MaybeUninit::<z_stream>::zeroed();
+        let version = zlibVersion();
+        let size = core::mem::size_of::<z_stream>() as c_int;
+        let ret = unsafe { deflateInit_(strm.as_mut_ptr(), 1, version, size) };
+        assert_eq!(ret, Z_OK);
+        let strm = unsafe { strm.assume_init_mut() };
+        strm.next_in = input.as_ptr().cast_mut();
+        strm.avail_in = len;
+        strm.next_out = output.as_mut_ptr();
+        strm.avail_out = output.len() as _;
+        assert_eq!(unsafe { deflate(strm, Z_NO_FLUSH) }, Z_OK);
+
+        let mut bits = 0;
+        let null = core::ptr::null_mut();
+        assert_eq!(unsafe { deflatePending(strm, null, &mut bits) }, Z_OK);
+        assert!((0..8).contains(&bits), "{len} bytes: {bits} bits");
+
+        let _ = unsafe { deflateEnd(strm) };
+    }
+}
