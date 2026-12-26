@@ -2903,6 +2903,24 @@ fn done_state_returns_stream_end() {
 }
 
 #[test]
+fn copy_and_mark_before_buffers_are_set() {
+    assert_eq_rs_ng!({
+        let mut strm = MaybeUninit::zeroed();
+        let version = zlibVersion();
+        let size = core::mem::size_of::<z_stream>() as i32;
+        assert_eq!(inflateInit2_(strm.as_mut_ptr(), 15, version, size), Z_OK);
+
+        let mark = inflateMark(strm.as_mut_ptr());
+        let mut copy = MaybeUninit::zeroed();
+        assert_eq!(inflateCopy(copy.as_mut_ptr(), strm.as_mut_ptr()), Z_OK);
+        assert_eq!(inflateEnd(strm.as_mut_ptr()), Z_OK);
+        assert_eq!(inflateEnd(copy.as_mut_ptr()), Z_OK);
+
+        mark
+    });
+}
+
+#[test]
 fn inflate_copy_after_half_input() {
     let input = include_bytes!("test-data/compression-corpus/The fastest WASM zlib.md.gzip-9.gz");
 

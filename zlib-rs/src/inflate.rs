@@ -2685,10 +2685,6 @@ pub unsafe fn copy<'a>(
     dest: &mut MaybeUninit<InflateStream<'a>>,
     source: &InflateStream<'a>,
 ) -> ReturnCode {
-    if source.next_out.is_null() || (source.next_in.is_null() && source.avail_in != 0) {
-        return ReturnCode::StreamError;
-    }
-
     // Safety: source and dest are both mutable references, so guaranteed not to overlap.
     // dest being a reference to maybe uninitialized memory makes a copy of 1 DeflateStream valid.
     unsafe { core::ptr::copy_nonoverlapping(source, dest.as_mut_ptr(), 1) };
@@ -2746,10 +2742,6 @@ pub fn validate(stream: &mut InflateStream, check: bool) -> ReturnCode {
 }
 
 pub fn mark(stream: &InflateStream) -> c_long {
-    if stream.next_out.is_null() || (stream.next_in.is_null() && stream.avail_in != 0) {
-        return c_long::MIN;
-    }
-
     let state = &stream.state;
 
     let length = match state.mode {
