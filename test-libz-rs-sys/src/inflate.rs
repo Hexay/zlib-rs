@@ -511,6 +511,54 @@ fn cover_wrap() {
 }
 
 #[test]
+fn validate_after_sync() {
+    let input = b"first part second part";
+    let mut packed = [0u8; 300];
+    let mut strm = MaybeUninit::zeroed();
+    let packed_len = unsafe {
+        use libz_rs_sys::*;
+        let version = zlibVersion();
+        let size = core::mem::size_of::<z_stream>() as i32;
+        assert_eq!(
+            deflateInit2_(strm.as_mut_ptr(), 6, 8, 31, 8, 0, version, size),
+            Z_OK
+        );
+        let strm: &mut z_stream = strm.assume_init_mut();
+        strm.next_in = input.as_ptr().cast_mut();
+        strm.avail_in = 11;
+        strm.next_out = packed.as_mut_ptr();
+        strm.avail_out = packed.len() as _;
+        assert_eq!(deflate(strm, Z_FULL_FLUSH), Z_OK);
+        strm.avail_in = input.len() as u32 - 11;
+        assert_eq!(deflate(strm, Z_FINISH), Z_STREAM_END);
+        assert_eq!(deflateEnd(strm), Z_OK);
+        strm.total_out as usize
+    };
+
+    assert_eq_rs_ng!({
+        let mut out = [0u8; 300];
+        let mut strm = MaybeUninit::zeroed();
+        let version = zlibVersion();
+        let size = core::mem::size_of::<z_stream>() as i32;
+        assert_eq!(inflateInit2_(strm.as_mut_ptr(), 31, version, size), Z_OK);
+        let strm = strm.assume_init_mut();
+        strm.next_in = packed.as_ptr() as *mut _;
+        strm.avail_in = 14;
+        strm.next_out = out.as_mut_ptr();
+        strm.avail_out = out.len() as _;
+        assert_eq!(inflate(strm, Z_NO_FLUSH), Z_OK);
+
+        strm.avail_in = packed_len as u32 - 14;
+        assert_eq!(inflateSync(strm), Z_OK);
+        assert_eq!(inflateValidate(strm, 1), Z_OK);
+        let ret = inflate(strm, Z_NO_FLUSH);
+        assert_eq!(inflateEnd(strm), Z_OK);
+
+        (ret, out)
+    });
+}
+
+#[test]
 fn bad_gzip_method() {
     inf(
         &[0x1f, 0x8b, 0x00, 0x00],
