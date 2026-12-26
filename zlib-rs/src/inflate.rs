@@ -413,6 +413,7 @@ pub enum Mode {
     Type,
     TypeDo,
     Stored,
+    Copy_,
     CopyBlock,
     Check,
     Len_,
@@ -1402,6 +1403,10 @@ impl State<'_> {
                             Block | Trees => break 'label ReturnCode::Ok,
                             NoFlush | SyncFlush | Finish => {
                                 // NOTE: this is slightly different to what zlib-rs does!
+                                if !self.flags.contains(Flags::IS_LAST_BLOCK) {
+                                    // When there is no input, stay in this mode like C does.
+                                    need_bits!(self, 3);
+                                }
                                 break 'blk Mode::TypeDo;
                             }
                         }
@@ -1488,13 +1493,16 @@ impl State<'_> {
 
                         self.bit_reader.init_bits();
 
-                        mode = Mode::CopyBlock;
+                        mode = Mode::Copy_;
 
                         if let InflateFlush::Trees = self.flush {
                             break 'label self.inflate_leave(ReturnCode::Ok);
                         } else {
-                            break 'blk Mode::CopyBlock;
+                            break 'blk Mode::Copy_;
                         }
+                    }
+                    Mode::Copy_ => {
+                        break 'blk Mode::CopyBlock;
                     }
                     Mode::CopyBlock => {
                         loop {
@@ -1990,7 +1998,7 @@ impl State<'_> {
 
         let mode = match self.mode {
             Mode::Type => 128,
-            Mode::Len_ | Mode::CopyBlock => 256,
+            Mode::Len_ | Mode::Copy_ => 256,
             _ => 0,
         };
 

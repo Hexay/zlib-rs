@@ -3743,3 +3743,37 @@ fn mark_resets_back_after_fast_end_of_block() {
         assert_eq!(inflateEnd(stream), Z_OK);
     })
 }
+
+#[test]
+fn data_type_and_mark_between_calls() {
+    use zlib_rs::c_api::{Z_BLOCK, Z_NO_FLUSH, Z_TREES};
+
+    // Two stored blocks of 10 and 3 bytes.
+    let input = *b"\x00\x0a\x00\xf5\xffabcdefghij\x01\x03\x00\xfc\xffxyz";
+
+    for flush in [Z_NO_FLUSH, Z_BLOCK, Z_TREES] {
+        for step in 1..=input.len() {
+            assert_eq_rs_ng!({
+                let mut out = [0u8; 32];
+                let mut strm = MaybeUninit::zeroed();
+                let version = zlibVersion();
+                let size = core::mem::size_of::<z_stream>() as i32;
+                assert_eq!(inflateInit2_(strm.as_mut_ptr(), -15, version, size), Z_OK);
+                let strm = strm.assume_init_mut();
+                strm.next_in = input.as_ptr() as *mut _;
+                strm.next_out = out.as_mut_ptr();
+                strm.avail_out = out.len() as _;
+
+                let mut results = std::vec::Vec::new();
+                for chunk in input.chunks(step) {
+                    strm.avail_in += chunk.len() as c_uint;
+                    let ret = inflate(strm, flush);
+                    results.push((ret, strm.data_type, inflateMark(strm), strm.avail_in));
+                }
+                assert_eq!(inflateEnd(strm), Z_OK);
+
+                (results, out)
+            });
+        }
+    }
+}

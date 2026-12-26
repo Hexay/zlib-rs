@@ -686,6 +686,7 @@ pub unsafe fn back(
             | Mode::Mem
             | Mode::Length
             | Mode::TypeDo
+            | Mode::Copy_
             | Mode::CopyBlock
             | Mode::Check
             | Mode::Len_
