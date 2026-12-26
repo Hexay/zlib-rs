@@ -86,6 +86,55 @@ fn infback_init_uninitialized() {
 }
 
 #[test]
+fn error_message() {
+    // The first block has the invalid type 3.
+    let input = [0b111u8];
+    // An empty stored block.
+    let valid = [1u8, 0, 0, 0xff, 0xff];
+
+    unsafe extern "C" fn no_more_input(_: *mut c_void, _: *mut *const c_uchar) -> c_uint {
+        0
+    }
+
+    unsafe extern "C" fn ignore_output(_: *mut c_void, _: *mut c_uchar, _: c_uint) -> c_int {
+        0
+    }
+
+    unsafe {
+        use libz_rs_sys::*;
+
+        let mut window = [0u8; 1 << 15];
+        let mut strm = MaybeUninit::<z_stream>::zeroed();
+        let ret = inflateBackInit_(
+            strm.as_mut_ptr(),
+            15,
+            window.as_mut_ptr(),
+            zlibVersion(),
+            core::mem::size_of::<z_stream>() as _,
+        );
+        assert_eq!(ret, Z_OK);
+
+        let null = core::ptr::null_mut();
+        let strm = strm.assume_init_mut();
+        strm.next_in = input.as_ptr().cast_mut();
+        strm.avail_in = input.len() as _;
+        let ret = inflateBack(strm, Some(no_more_input), null, Some(ignore_output), null);
+        assert_eq!(ret, Z_DATA_ERROR);
+        assert!(!strm.msg.is_null());
+        let msg = core::ffi::CStr::from_ptr(strm.msg);
+        assert_eq!(msg.to_bytes(), b"invalid block type");
+
+        strm.next_in = valid.as_ptr().cast_mut();
+        strm.avail_in = valid.len() as _;
+        let ret = inflateBack(strm, Some(no_more_input), null, Some(ignore_output), null);
+        assert_eq!(ret, Z_STREAM_END);
+        assert!(strm.msg.is_null());
+
+        assert_eq!(inflateBackEnd(strm), Z_OK);
+    }
+}
+
+#[test]
 fn blow_up_the_stack_1() {
     const INPUT: &[u8] = include_bytes!("test-data/blow_up_the_stack_1.gz");
     entry(INPUT);

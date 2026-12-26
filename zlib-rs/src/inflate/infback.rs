@@ -96,6 +96,7 @@ pub unsafe fn back(
     /* Reset the state */
     strm.msg = core::ptr::null_mut();
     strm.state.mode = Mode::Type;
+    strm.state.error_message = None;
     strm.state.flags.update(Flags::IS_LAST_BLOCK, false);
     strm.state.window.clear();
 
@@ -716,6 +717,11 @@ pub unsafe fn back(
         && ret == ReturnCode::StreamEnd
     {
         ret = ReturnCode::BufError;
+    }
+
+    if let Some(msg) = state.error_message {
+        debug_assert!(msg.ends_with('\0'));
+        strm.msg = msg.as_ptr().cast_mut().cast();
     }
 
     strm.next_in = next.cast_mut();
